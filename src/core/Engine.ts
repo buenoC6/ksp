@@ -1,5 +1,6 @@
 // src/core/Engine.ts
 import * as THREE from 'three';
+import { DISTANCE_SCALE } from '../constants';
 import { GameLoop } from './GameLoop';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -23,6 +24,8 @@ export class Engine {
     public camera: THREE.PerspectiveCamera;
     public renderer: THREE.WebGLRenderer;
     public controls: OrbitControls;
+    private worldRoot: THREE.Group;
+    private backgroundRoot: THREE.Group;
     private composer: EffectComposer;
     private bloomPass: UnrealBloomPass;
     private bloomEnabled: boolean;
@@ -30,14 +33,20 @@ export class Engine {
     private readonly updatables: Updatable[];
     private followTarget: THREE.Object3D | null;
     private lastFollowTargetPosition: THREE.Vector3 | null;
+    private readonly followTargetWorldPosition: THREE.Vector3;
 
     private constructor() {
         this.canvas = document.getElementById('three-canvas') as HTMLCanvasElement;
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x02030a);
+        this.worldRoot = new THREE.Group();
+        this.backgroundRoot = new THREE.Group();
+        this.scene.add(this.backgroundRoot);
+        this.scene.add(this.worldRoot);
         this.updatables = [];
         this.followTarget = null;
         this.lastFollowTargetPosition = null;
+        this.followTargetWorldPosition = new THREE.Vector3();
 
         // Ajout d’une lumière ambiante
         const ambient = new THREE.AmbientLight(0xffffff, 0.018);
@@ -98,22 +107,33 @@ export class Engine {
     }
 
     addObject(obj: THREE.Object3D): void {
-        this.scene.add(obj);
+        this.worldRoot.add(obj);
+    }
+
+    addBackgroundObject(obj: THREE.Object3D): void {
+        this.backgroundRoot.add(obj);
     }
 
     addUpdatable(updatable: Updatable): void {
         this.updatables.push(updatable);
     }
 
-    setFollowTarget(target: THREE.Object3D, cameraOffset?: THREE.Vector3): void {
-        this.followTarget = target;
-        this.lastFollowTargetPosition = target.position.clone();
-
-        if (cameraOffset) {
-            this.camera.position.copy(target.position.clone().add(cameraOffset));
+    setFollowTarget(target: THREE.Object3D | null, cameraOffset?: THREE.Vector3): void {
+        if (!target) {
+            this.followTarget = null;
+            this.lastFollowTargetPosition = null;
+            return;
         }
 
-        this.controls.target.copy(target.position);
+        this.followTarget = target;
+        target.getWorldPosition(this.followTargetWorldPosition);
+        this.lastFollowTargetPosition = this.followTargetWorldPosition.clone();
+
+        if (cameraOffset) {
+            this.camera.position.copy(this.followTargetWorldPosition).add(cameraOffset);
+        }
+
+        this.controls.target.copy(this.followTargetWorldPosition);
         this.controls.update();
     }
 
@@ -127,7 +147,7 @@ export class Engine {
         }
 
         if (this.followTarget && this.lastFollowTargetPosition) {
-            const targetPosition = this.followTarget.position.clone();
+            const targetPosition = this.followTarget.getWorldPosition(this.followTargetWorldPosition);
             const targetDelta = targetPosition.clone().sub(this.lastFollowTargetPosition);
 
             this.camera.position.add(targetDelta);
@@ -153,6 +173,15 @@ export class Engine {
         this.bloomPass.strength = config.strength;
         this.bloomPass.radius = config.radius;
         this.bloomPass.threshold = config.threshold;
+    }
+
+    setRenderOrigin(origin: THREE.Vector3 | null): void {
+        if (!origin) {
+            this.worldRoot.position.set(0, 0, 0);
+            return;
+        }
+
+        this.worldRoot.position.copy(origin).multiplyScalar(-DISTANCE_SCALE);
     }
 
     addGameLoop(loop: GameLoop): void {
