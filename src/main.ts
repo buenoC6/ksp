@@ -1,41 +1,63 @@
 // src/main.ts
 import * as THREE from 'three';
 import {
-    AU,
+    BLOOM_SETTINGS,
     DISTANCE_SCALE,
     EARTH_MASS,
-    EARTH_ORBIT_INCLINATION,
+    EARTH_ORBITAL_PERIOD_SECONDS,
     EARTH_RADIUS,
+    EARTH_ROTATION_PERIOD_SECONDS,
+    EARTH_ROTATION_PHASE_AT_EPOCH,
     MOON_MASS,
-    MOON_ORBIT_INCLINATION,
-    MOON_ORBIT_RADIUS,
+    MOON_ORBITAL_PERIOD_SECONDS,
     MOON_RADIUS,
+    MOON_ROTATION_PERIOD_SECONDS,
+    MOON_ROTATION_PHASE_AT_EPOCH,
+    SOLAR_SYSTEM_REFERENCE_EPOCH_MS,
     STAR_GLARE_SETTINGS,
     STARFIELD_LAYERS,
+    SUN_LIGHT_SETTINGS,
     SUN_MASS,
-    SUN_RADIUS
+    SUN_RADIUS,
+    SUN_ROTATION_PERIOD_SECONDS,
+    SUN_ROTATION_PHASE_AT_EPOCH
 } from './constants';
+import { SimulationClock } from './core/SimulationClock';
 import { Engine } from './core/Engine';
 import { SpaceBody } from './entities/SpaceBody';
-import { OrbitalMath } from './physics/OrbitalMath';
+import { Ephemerides } from './physics/Ephemerides';
+import { SimulationHud } from './ui/SimulationHud';
 import { applyEarthVisuals, applyMoonVisuals, applySunVisuals } from './visuals/AstroVisuals';
 
 const ORBIT_SEGMENTS = 256;
 const STARFIELD_CAMERA_DIRECTION = new THREE.Vector3();
 const STARFIELD_BODY_POSITION = new THREE.Vector3();
 const STARFIELD_BODY_DIRECTION = new THREE.Vector3();
+const SUN_WORLD_POSITION = new THREE.Vector3();
+const EARTH_EPHEMERIS_POSITION = new THREE.Vector3();
+const EARTH_EPHEMERIS_VELOCITY = new THREE.Vector3();
+const MOON_RELATIVE_POSITION = new THREE.Vector3();
+const MOON_RELATIVE_VELOCITY = new THREE.Vector3();
+const MOON_EPHEMERIS_POSITION = new THREE.Vector3();
+const MOON_EPHEMERIS_VELOCITY = new THREE.Vector3();
 const STAR_TEXTURE_SIZE = { width: 4096, height: 2048 };
 
-function createOrbitLine(radius: number, inclination: number, color: number, opacity: number): THREE.LineLoop {
+const EARTH_SUN_DISTANCE_RANGE = { min: 147.1e9, max: 152.1e9 };
+const EARTH_MOON_DISTANCE_RANGE = { min: 356.4e6, max: 406.7e6 };
+
+function createOrbitLineFromEphemerides(
+    sampleRelativePosition: (timeMs: number) => THREE.Vector3,
+    periodSeconds: number,
+    color: number,
+    opacity: number,
+    referenceTimeMs: number
+): THREE.LineLoop {
     const points: THREE.Vector3[] = [];
 
     for (let index = 0; index < ORBIT_SEGMENTS; index += 1) {
-        const angle = (index / ORBIT_SEGMENTS) * Math.PI * 2;
-        points.push(
-            OrbitalMath
-                .orbitPosition(radius, angle, inclination)
-                .multiplyScalar(DISTANCE_SCALE)
-        );
+        const stepSeconds = (index / ORBIT_SEGMENTS) * periodSeconds;
+        const sampleTimeMs = referenceTimeMs + stepSeconds * 1000;
+        points.push(sampleRelativePosition(sampleTimeMs).multiplyScalar(DISTANCE_SCALE));
     }
 
     const geometry = new THREE.BufferGeometry().setFromPoints(points);
@@ -53,7 +75,7 @@ function createSunHalo(radius: number): THREE.Mesh {
     const material = new THREE.MeshBasicMaterial({
         color: 0xffd27f,
         transparent: true,
-        opacity: 0.12,
+        opacity: SUN_LIGHT_SETTINGS.haloOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false
     });
@@ -178,7 +200,7 @@ function createStarLayer(layer: StarLayerConfig): StarLayerInstance {
         opacity: layer.opacity,
         side: THREE.BackSide,
         depthWrite: false,
-        depthTest: false,
+        depthTest: true,
         blending: THREE.NormalBlending
     });
     material.toneMapped = false;
@@ -246,8 +268,10 @@ function updateStarfield(
 }
 
 const engine = Engine.getInstance();
+const simulationClock = SimulationClock.getInstance();
+engine.setBloom(BLOOM_SETTINGS);
 
-const hemisphereLight = new THREE.HemisphereLight(0x87b9ff, 0x0f1118, 0.12);
+const hemisphereLight = new THREE.HemisphereLight(0x9ac4ff, 0x101522, SUN_LIGHT_SETTINGS.hemisphereIntensity);
 engine.addObject(hemisphereLight);
 
 const sun = new SpaceBody({
@@ -257,7 +281,12 @@ const sun = new SpaceBody({
     position: new THREE.Vector3(0, 0, 0),
     color: 0xffc857,
     emissiveColor: 0xffae42,
-    emissiveIntensity: 3.2
+    emissiveIntensity: 3.2,
+    rotation: {
+        periodSeconds: SUN_ROTATION_PERIOD_SECONDS,
+        angleAtEpoch: SUN_ROTATION_PHASE_AT_EPOCH,
+        epochMs: SOLAR_SYSTEM_REFERENCE_EPOCH_MS
+    }
 });
 engine.addObject(sun.object3d);
 
@@ -268,7 +297,7 @@ sun.object3d.add(sunVisuals.outerCorona);
 const sunHalo = createSunHalo(sun.renderRadius * 1.45);
 sun.object3d.add(sunHalo);
 
-const sunlight = new THREE.PointLight(0xfff2c2, 3.5, 0, 2);
+const sunlight = new THREE.PointLight(0xfff2c2, SUN_LIGHT_SETTINGS.pointIntensity, 0, SUN_LIGHT_SETTINGS.pointDecay);
 sunlight.position.set(0, 0, 0);
 sun.object3d.add(sunlight);
 
@@ -290,7 +319,14 @@ engine.addUpdatable({
     }
 });
 
-const earthOrbit = createOrbitLine(AU, EARTH_ORBIT_INCLINATION, 0x2f7eff, 0.35);
+const orbitReferenceTimeMs = simulationClock.getCurrentTimeMs();
+const earthOrbit = createOrbitLineFromEphemerides(
+    (timeMs: number) => Ephemerides.earthHeliocentric(timeMs).position,
+    EARTH_ORBITAL_PERIOD_SECONDS,
+    0x2f7eff,
+    0.35,
+    orbitReferenceTimeMs
+);
 engine.addObject(earthOrbit);
 
 const earth = new SpaceBody({
@@ -300,19 +336,17 @@ const earth = new SpaceBody({
     color: 0x2e7dff,
     emissiveColor: 0x102744,
     emissiveIntensity: 0.4,
-    orbit: {
-        center: sun.object3d,
-        radius: AU,
-        angularSpeed: OrbitalMath.angularSpeed(AU, sun.mass),
-        inclination: EARTH_ORBIT_INCLINATION,
-        phase: 0.35
+    rotation: {
+        periodSeconds: EARTH_ROTATION_PERIOD_SECONDS,
+        angleAtEpoch: EARTH_ROTATION_PHASE_AT_EPOCH,
+        epochMs: SOLAR_SYSTEM_REFERENCE_EPOCH_MS
     }
 });
 engine.addObject(earth.object3d);
-engine.addUpdatable(earth);
 
 const earthVisuals = applyEarthVisuals(earth.mesh, earth.renderRadius);
 earth.object3d.add(earthVisuals.clouds);
+earth.object3d.add(earthVisuals.nightLights);
 earth.object3d.add(earthVisuals.atmosphere);
 
 const moon = new SpaceBody({
@@ -322,19 +356,78 @@ const moon = new SpaceBody({
     color: 0xc7ced9,
     emissiveColor: 0x1c1c24,
     emissiveIntensity: 0.12,
-    orbit: {
-        center: earth.object3d,
-        radius: MOON_ORBIT_RADIUS,
-        angularSpeed: OrbitalMath.angularSpeed(MOON_ORBIT_RADIUS, earth.mass),
-        inclination: MOON_ORBIT_INCLINATION,
-        phase: 1.2
+    rotation: {
+        periodSeconds: MOON_ROTATION_PERIOD_SECONDS,
+        angleAtEpoch: MOON_ROTATION_PHASE_AT_EPOCH,
+        epochMs: SOLAR_SYSTEM_REFERENCE_EPOCH_MS
     }
 });
 engine.addObject(moon.object3d);
-engine.addUpdatable(moon);
 applyMoonVisuals(moon.mesh);
 
-const moonOrbit = createOrbitLine(MOON_ORBIT_RADIUS, MOON_ORBIT_INCLINATION, 0xd9dde5, 0.5);
+const solarSystemBodies = [sun, earth, moon] as const;
+
+function synchronizeBodiesToCurrentTime(): void {
+    const currentTimeMs = simulationClock.getCurrentTimeMs();
+
+    const earthState = Ephemerides.earthHeliocentric(currentTimeMs);
+    EARTH_EPHEMERIS_POSITION.copy(earthState.position);
+    EARTH_EPHEMERIS_VELOCITY.copy(earthState.velocity);
+    earth.setState(EARTH_EPHEMERIS_POSITION, EARTH_EPHEMERIS_VELOCITY);
+
+    const moonState = Ephemerides.moonGeocentric(currentTimeMs);
+    MOON_RELATIVE_POSITION.copy(moonState.position);
+    MOON_RELATIVE_VELOCITY.copy(moonState.velocity);
+    MOON_EPHEMERIS_POSITION.copy(EARTH_EPHEMERIS_POSITION).add(MOON_RELATIVE_POSITION);
+    MOON_EPHEMERIS_VELOCITY.copy(EARTH_EPHEMERIS_VELOCITY).add(MOON_RELATIVE_VELOCITY);
+    moon.setState(MOON_EPHEMERIS_POSITION, MOON_EPHEMERIS_VELOCITY);
+
+    for (const body of solarSystemBodies) {
+        body.syncToTime(currentTimeMs);
+    }
+}
+
+function validateDistances(): void {
+    const earthSunDistance = earth.getPosition().distanceTo(sun.getPosition());
+    const earthMoonDistance = earth.getPosition().distanceTo(moon.getPosition());
+
+    if (earthSunDistance < EARTH_SUN_DISTANCE_RANGE.min || earthSunDistance > EARTH_SUN_DISTANCE_RANGE.max) {
+        console.warn('Distance Soleil-Terre hors plage réelle attendue.', {
+            distance: earthSunDistance,
+            expectedRange: EARTH_SUN_DISTANCE_RANGE
+        });
+    }
+
+    if (earthMoonDistance < EARTH_MOON_DISTANCE_RANGE.min || earthMoonDistance > EARTH_MOON_DISTANCE_RANGE.max) {
+        console.warn('Distance Terre-Lune hors plage réelle attendue.', {
+            distance: earthMoonDistance,
+            expectedRange: EARTH_MOON_DISTANCE_RANGE
+        });
+    }
+}
+
+synchronizeBodiesToCurrentTime();
+validateDistances();
+let distanceValidationTimer = 0;
+engine.addUpdatable({
+    update(delta: number): void {
+        synchronizeBodiesToCurrentTime();
+
+        distanceValidationTimer += delta;
+        if (distanceValidationTimer > 10) {
+            validateDistances();
+            distanceValidationTimer = 0;
+        }
+    }
+});
+
+const moonOrbit = createOrbitLineFromEphemerides(
+    (timeMs: number) => Ephemerides.moonGeocentric(timeMs).position,
+    MOON_ORBITAL_PERIOD_SECONDS,
+    0xd9dde5,
+    0.5,
+    orbitReferenceTimeMs
+);
 moonOrbit.position.copy(earth.object3d.position);
 engine.addObject(moonOrbit);
 engine.addUpdatable({
@@ -343,19 +436,42 @@ engine.addUpdatable({
     }
 });
 
+const simulationHudRoot = document.getElementById('simulation-ui');
+let simulationHud: SimulationHud | null = null;
+
+if (simulationHudRoot instanceof HTMLElement) {
+    try {
+        simulationHud = new SimulationHud(simulationHudRoot, [sun, earth, moon]);
+        simulationHud.update(simulationClock.getCurrentDate());
+    } catch (error) {
+        console.error('Impossible d’initialiser le HUD de simulation.', error);
+    }
+} else {
+    console.warn('Conteneur HUD introuvable, poursuite sans interface de simulation.');
+}
+
+engine.addUpdatable({
+    update(): void {
+        if (!simulationHud) {
+            return;
+        }
+
+        simulationHud.update(simulationClock.getCurrentDate());
+    }
+});
+
 let sunPulseTime = 0;
 engine.addUpdatable({
     update(delta: number): void {
         sunPulseTime += delta;
 
-        // Rotation subtile des astres pour renforcer la perception 3D.
-        sun.mesh.rotation.y += delta * 0.08;
-        earth.mesh.rotation.y += delta * 0.32;
-        earthVisuals.clouds.rotation.y += delta * 0.5;
-        moon.mesh.rotation.y += delta * 0.06;
+        sunVisuals.update(delta, engine.camera.position);
+        sun.object3d.getWorldPosition(SUN_WORLD_POSITION);
+        earthVisuals.update(engine.camera.position, SUN_WORLD_POSITION);
+        earthVisuals.clouds.rotation.y = earth.getSelfRotationAngle() * 1.002;
 
-        const innerPulse = 1 + Math.sin(sunPulseTime * 1.1) * 0.025;
-        const outerPulse = 1 + Math.sin(sunPulseTime * 0.8 + 1.2) * 0.04;
+        const innerPulse = 1 + Math.sin(sunPulseTime * 0.7) * 0.009;
+        const outerPulse = 1 + Math.sin(sunPulseTime * 0.55 + 1.2) * 0.013;
         sunVisuals.innerCorona.scale.setScalar(innerPulse);
         sunVisuals.outerCorona.scale.setScalar(outerPulse);
     }

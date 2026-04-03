@@ -13,15 +13,94 @@
       background: #02030a;
     }
 
+    body {
+      position: relative;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      color: #eef5ff;
+    }
+
     #three-canvas {
       display: block;
       width: 100%;
       height: 100%;
     }
+
+    #simulation-ui {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: min(420px, calc(100vw - 32px));
+      pointer-events: none;
+    }
+
+    .hud-panel {
+      padding: 14px 16px;
+      border: 1px solid rgba(162, 199, 255, 0.18);
+      border-radius: 14px;
+      background: linear-gradient(180deg, rgba(7, 12, 24, 0.86), rgba(3, 7, 17, 0.7));
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
+      backdrop-filter: blur(12px);
+    }
+
+    .hud-title,
+    .hud-body-title {
+      margin: 0;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .hud-title {
+      margin-bottom: 10px;
+      font-size: 0.98rem;
+      color: #f8fbff;
+    }
+
+    .hud-body-card + .hud-body-card {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(162, 199, 255, 0.12);
+    }
+
+    .hud-body-title {
+      margin-bottom: 8px;
+      font-size: 0.9rem;
+      color: #ffd98b;
+    }
+
+    .hud-row {
+      display: grid;
+      grid-template-columns: 72px 1fr;
+      gap: 10px;
+      align-items: start;
+    }
+
+    .hud-row + .hud-row {
+      margin-top: 6px;
+    }
+
+    .hud-label {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #8ca9d1;
+    }
+
+    .hud-value {
+      margin: 0;
+      font-size: 0.85rem;
+      line-height: 1.4;
+      color: #eef5ff;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
 <canvas id="three-canvas"></canvas>
+  <div id="simulation-ui" aria-live="polite"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

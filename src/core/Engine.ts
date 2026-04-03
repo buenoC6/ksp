@@ -2,9 +2,19 @@
 import * as THREE from 'three';
 import { GameLoop } from './GameLoop';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
 export interface Updatable {
     update(delta: number): void;
+}
+
+export interface BloomConfig {
+    enabled: boolean;
+    strength: number;
+    radius: number;
+    threshold: number;
 }
 
 export class Engine {
@@ -13,6 +23,9 @@ export class Engine {
     public camera: THREE.PerspectiveCamera;
     public renderer: THREE.WebGLRenderer;
     public controls: OrbitControls;
+    private composer: EffectComposer;
+    private bloomPass: UnrealBloomPass;
+    private bloomEnabled: boolean;
     private canvas: HTMLCanvasElement;
     private readonly updatables: Updatable[];
     private followTarget: THREE.Object3D | null;
@@ -27,7 +40,7 @@ export class Engine {
         this.lastFollowTargetPosition = null;
 
         // Ajout d’une lumière ambiante
-        const ambient = new THREE.AmbientLight(0xffffff, 0.18);
+        const ambient = new THREE.AmbientLight(0xffffff, 0.018);
         this.scene.add(ambient);
 
         // Caméra
@@ -45,6 +58,14 @@ export class Engine {
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.renderer.setPixelRatio(window.devicePixelRatio);
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 0.93;
+
+        this.composer = new EffectComposer(this.renderer);
+        this.composer.addPass(new RenderPass(this.scene, this.camera));
+        this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.9, 0.45, 0.78);
+        this.composer.addPass(this.bloomPass);
+        this.bloomEnabled = true;
 
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
         this.controls.enableDamping = true;
@@ -73,6 +94,7 @@ export class Engine {
         this.camera.aspect = width / height;
         this.camera.updateProjectionMatrix();
         this.renderer.setSize(width, height);
+        this.composer.setSize(width, height);
     }
 
     addObject(obj: THREE.Object3D): void {
@@ -97,7 +119,11 @@ export class Engine {
 
     update(delta: number): void {
         for (const updatable of this.updatables) {
-            updatable.update(delta);
+            try {
+                updatable.update(delta);
+            } catch (error) {
+                console.error('Erreur lors de la mise à jour d’un élément de simulation.', error);
+            }
         }
 
         if (this.followTarget && this.lastFollowTargetPosition) {
@@ -113,7 +139,20 @@ export class Engine {
     }
 
     render(): void {
+        if (this.bloomEnabled) {
+            this.composer.render();
+            return;
+        }
+
         this.renderer.render(this.scene, this.camera);
+    }
+
+    setBloom(config: BloomConfig): void {
+        this.bloomEnabled = config.enabled;
+        this.bloomPass.enabled = config.enabled;
+        this.bloomPass.strength = config.strength;
+        this.bloomPass.radius = config.radius;
+        this.bloomPass.threshold = config.threshold;
     }
 
     addGameLoop(loop: GameLoop): void {
